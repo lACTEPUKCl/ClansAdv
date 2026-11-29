@@ -147,10 +147,20 @@ function withClient(fn) {
 }
 
 // Отправить одно (legacy) сообщение
-async function sendMessage(payload) {
+async function hasActiveClanVip(tag) {
+  if (!mongoClient || typeof tag !== "string" || !tag.trim()) return false;
+  const clan = await mongoClient.db(MONGO_DB).collection("clans").findOne(
+    { tag, status: "active", expiresAt: { $gt: new Date() } },
+    { projection: { _id: 1 } },
+  );
+  return Boolean(clan);
+}
+
+async function sendMessage(tag, payload) {
   await withClient(async (client, channel) => {
     const resolved = typeof payload === "function" ? payload() : payload;
-    await channel.send(resolved);
+    if (!adCollection || await adCollection.findOne({ clanTag: tag }, { projection: { _id: 1 } })) return;
+    if (await hasActiveClanVip(tag)) await channel.send(resolved);
   });
 }
 
@@ -185,12 +195,13 @@ async function sendDuePosts() {
 
   await withClient(async (client, channel) => {
     for (const doc of docs) {
-      const payload = buildDiscordPayload(doc.livePayload);
-      if (!payload) {
-        console.warn(`[BOT] Пост [${doc.clanTag}] пустой — пропуск`);
-        continue;
-      }
       try {
+        const current = await adCollection.findOne({
+          _id: doc._id, clanTag: doc.clanTag, enabled: true, status: "approved", scheduleHour: hour,
+        });
+        if (!current?.livePayload) continue;
+        const payload = buildDiscordPayload(current.livePayload);
+        if (!payload || !(await hasActiveClanVip(doc.clanTag))) continue;
         await channel.send(payload);
         await adCollection.updateOne(
           { _id: doc._id },
@@ -428,14 +439,14 @@ const message8 = {
 await initMongo();
 
 if (LEGACY_POSTS) {
-  schedule.scheduleJob({ rule: "0 12 * * *", tz: "Europe/Moscow" }, () => sendMessage(message1));
-  schedule.scheduleJob({ rule: "0 19 * * *", tz: "Europe/Moscow" }, () => sendMessage(message3));
-  schedule.scheduleJob({ rule: "0 17 * * *", tz: "Europe/Moscow" }, () => sendMessage(message2));
-  schedule.scheduleJob({ rule: "0 13 * * *", tz: "Europe/Moscow" }, () => sendMessage(message4));
-  schedule.scheduleJob({ rule: "0 1 * * *", tz: "Europe/Moscow" }, () => sendMessage(message5));
-  schedule.scheduleJob({ rule: "0 18 * * *", tz: "Europe/Moscow" }, () => sendMessage(message6));
-  schedule.scheduleJob({ rule: "0 20 * * *", tz: "Europe/Moscow" }, () => sendMessage(message7));
-  schedule.scheduleJob({ rule: "0 16 * * *", tz: "Europe/Moscow" }, () => sendMessage(message8));
+  schedule.scheduleJob({ rule: "0 12 * * *", tz: "Europe/Moscow" }, () => sendMessage("UDT", message1));
+  schedule.scheduleJob({ rule: "0 19 * * *", tz: "Europe/Moscow" }, () => sendMessage("MD", message3));
+  schedule.scheduleJob({ rule: "0 17 * * *", tz: "Europe/Moscow" }, () => sendMessage("GRAVE", message2));
+  schedule.scheduleJob({ rule: "0 13 * * *", tz: "Europe/Moscow" }, () => sendMessage("IMP", message4));
+  schedule.scheduleJob({ rule: "0 1 * * *", tz: "Europe/Moscow" }, () => sendMessage("OCO", message5));
+  schedule.scheduleJob({ rule: "0 18 * * *", tz: "Europe/Moscow" }, () => sendMessage("TN", message6));
+  schedule.scheduleJob({ rule: "0 20 * * *", tz: "Europe/Moscow" }, () => sendMessage("PMC", message7));
+  schedule.scheduleJob({ rule: "0 16 * * *", tz: "Europe/Moscow" }, () => sendMessage("ION", message8));
   console.log("[BOT] Legacy-расписание включено.");
 } else {
   console.log("[BOT] Legacy-расписание отключено (LEGACY_POSTS=false).");
